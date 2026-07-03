@@ -1,9 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { useTheme } from "next-themes";
-import { CheckCircle2, XCircle, Loader2, AlertTriangle } from "lucide-react";
+import {
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  AlertTriangle,
+  RefreshCw,
+} from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import { PageHeader } from "@/components/page-header";
@@ -62,15 +68,14 @@ export default function EinstellungenPage() {
   const set = (patch: Partial<FormState>) =>
     setForm((f) => (f ? { ...f, ...patch } : f));
 
-  const check = async () => {
-    if (!form) return;
+  const check = useCallback(async (baseUrl: string) => {
     setChecking(true);
     setHealth(null);
     try {
       const res = await fetch("/api/ollama/health", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ baseUrl: form.ollamaBaseUrl }),
+        body: JSON.stringify({ baseUrl }),
       });
       setHealth((await res.json()) as Health);
     } catch {
@@ -78,7 +83,16 @@ export default function EinstellungenPage() {
     } finally {
       setChecking(false);
     }
-  };
+  }, []);
+
+  // Modelle einmalig automatisch laden, sobald die Einstellungen da sind.
+  const autoChecked = useRef(false);
+  useEffect(() => {
+    if (form && !autoChecked.current) {
+      autoChecked.current = true;
+      check(form.ollamaBaseUrl);
+    }
+  }, [form, check]);
 
   const save = async () => {
     if (!form) return;
@@ -109,6 +123,13 @@ export default function EinstellungenPage() {
       setSaving(false);
     }
   };
+
+  // Optionen = installierte Modelle + aktuell gewähltes (damit nie leer/verloren).
+  const modelOptions = form
+    ? Array.from(
+        new Set([...(health?.models ?? []), form.ollamaModel].filter(Boolean)),
+      )
+    : [];
 
   const modelMissing =
     health?.ok &&
@@ -157,24 +178,49 @@ export default function EinstellungenPage() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="model">Modell</Label>
-              <Input
-                id="model"
-                value={form.ollamaModel}
-                onChange={(e) => set({ ollamaModel: e.target.value })}
-                placeholder="qwen3"
-                list="model-suggestions"
-              />
-              {health?.models.length ? (
-                <datalist id="model-suggestions">
-                  {health.models.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-              ) : null}
+              <div className="flex gap-2">
+                <Select
+                  value={form.ollamaModel}
+                  onValueChange={(v) => set({ ollamaModel: v })}
+                >
+                  <SelectTrigger id="model" className="flex-1">
+                    <SelectValue placeholder="Modell wählen" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {modelOptions.map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {m}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => check(form.ollamaBaseUrl)}
+                  disabled={checking}
+                  aria-label="Modelle neu laden"
+                  title="Modelle aus Ollama neu laden"
+                >
+                  <RefreshCw
+                    className={checking ? "size-4 animate-spin" : "size-4"}
+                  />
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Liste stammt aus deiner lokalen Ollama-Installation. Fehlt ein
+                Modell, hol es per <code className="rounded bg-muted px-1">ollama pull …</code>{" "}
+                und lade neu.
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <Button variant="outline" size="sm" onClick={check} disabled={checking}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => check(form.ollamaBaseUrl)}
+                disabled={checking}
+              >
                 {checking ? (
                   <>
                     <Loader2 className="size-4 animate-spin" />
